@@ -12,6 +12,7 @@ Responsibilities beyond delegating to a backend:
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import time
@@ -47,7 +48,6 @@ class TiaService:
             or Path.home() / ".tia-portal-mcp" / "audit.jsonl"
         )
         self._last_uia_snapshot: Node | None = None
-        self._known_hashes: dict[str, str] = {}
 
     # -- audit -----------------------------------------------------------
     def _audit(self, tool: str, detail: dict) -> None:
@@ -66,7 +66,6 @@ class TiaService:
 
     def tia_open_project(self, path: str) -> dict:
         result = self.backend.open_project(path)
-        self._known_hashes.clear()
         self._audit("tia_open_project", {"path": path})
         return result
 
@@ -87,13 +86,31 @@ class TiaService:
     def tia_list_blocks(self, offset: int = 0, limit: int = 50) -> dict:
         return paginate(self.backend.list_blocks(), offset=offset, limit=limit)
 
-    def tia_get_block(self, name: str, if_hash: str | None = None) -> dict:
-        """Fetch a block; pass if_hash to skip re-sending unchanged source."""
+    # Default cap so one huge block cannot flood the context (~6k tokens);
+    # page through the rest with offset, or pass max_chars=None explicitly
+    # via a large value when the whole source is really needed.
+    DEFAULT_MAX_SOURCE_CHARS = 24_000
+
+    def tia_get_block(self, name: str, if_hash: str | None = None,
+                      offset: int = 0,
+                      max_chars: int = DEFAULT_MAX_SOURCE_CHARS) -> dict:
+        """Fetch a block; pass if_hash to skip re-sending unchanged source.
+
+        Source longer than max_chars is truncated with ``truncated: true``
+        and ``next_offset`` for the following page.
+        """
         block = self.backend.get_block(name)
-        self._known_hashes[name] = block["hash"]
         if if_hash and if_hash == block["hash"]:
             return {"name": name, "hash": block["hash"], "unchanged": True}
-        return block
+        source = block.get("source", "")
+        offset = max(0, offset)
+        max_chars = max(1, max_chars)
+        page = source[offset:offset + max_chars]
+        result = {**block, "source": page, "source_chars": len(source),
+                  "offset": offset, "truncated": offset + len(page) < len(source)}
+        if result["truncated"]:
+            result["next_offset"] = offset + len(page)
+        return result
 
     def tia_create_block(self, name: str, block_type: str, source: str) -> dict:
         result = self.backend.create_block(name, block_type, source)
@@ -107,7 +124,7 @@ class TiaService:
         return result
 
     def tia_delete_block(self, name: str, confirm: bool = False) -> dict:
-        if not confirm:
+        if confirm is not True:  # truthy strings/ints do not open the gate
             raise ConfirmationRequired(
                 f"Deleting block {name!r} is destructive. "
                 "Re-call with confirm=true to proceed."
@@ -180,23 +197,43 @@ class TiaService:
             "uia_act": self.uia_act,
         }
 
+    @staticmethod
+    def _validate_op(op: Any, table: dict) -> tuple[str, dict, list[str]]:
+        """Structural validation shared by plan and batch."""
+        if not isinstance(op, dict):
+            return "", {}, [f"operation must be an object, got {type(op).__name__}"]
+        tool = op.get("tool", "")
+        args = op.get("args") or {}
+        problems: list[str] = []
+        if not isinstance(tool, str) or tool not in table:
+            problems.append(f"unknown tool {tool!r}")
+            return str(tool), {}, problems
+        if not isinstance(args, dict):
+            return tool, {}, [f"args must be an object, got {type(args).__name__}"]
+        params = inspect.signature(table[tool]).parameters
+        for param in params.values():
+            if param.default is inspect.Parameter.empty and param.name not in args:
+                problems.append(f"missing required arg {param.name!r}")
+        for key in args:
+            if key not in params:
+                problems.append(f"unknown arg {key!r} for {tool}")
+        if tool == "tia_delete_block" and args.get("confirm") is not True:
+            problems.append("destructive: needs confirm=true")
+        return tool, args, problems
+
     def tia_plan(self, operations: list[dict]) -> dict:
         """Dry-run: validate a sequence of operations without executing.
 
         Each operation is {"tool": name, "args": {...}}. Returns what would
         run, which steps mutate state, and which need confirmation — so the
         agent (or the human) can review a plan in one cheap round-trip.
+        Validation is structural (tool exists, required args present, no
+        unknown args, confirm gates); it does not check backend state.
         """
         table = self._dispatch_table()
         steps = []
         for i, op in enumerate(operations):
-            tool = op.get("tool", "")
-            args = op.get("args") or {}
-            problems = []
-            if tool not in table:
-                problems.append(f"unknown tool {tool!r}")
-            if tool == "tia_delete_block" and not args.get("confirm"):
-                problems.append("destructive: needs confirm=true")
+            tool, _args, problems = self._validate_op(op, table)
             steps.append({
                 "step": i + 1,
                 "tool": tool,
@@ -214,17 +251,18 @@ class TiaService:
         """Run several operations in one call (one model turn, many actions).
 
         Stops at the first failure and reports per-step results compactly.
+        Steps before the failure stay applied (no rollback — like clicking
+        through 博途 by hand); ``remaining`` counts steps never attempted.
         """
         if dry_run:
             return self.tia_plan(operations)
         table = self._dispatch_table()
         results = []
         for op in operations:
-            tool = op.get("tool", "")
-            args = op.get("args") or {}
-            if tool not in table:
+            tool, args, problems = self._validate_op(op, table)
+            if problems:
                 results.append({"tool": tool, "ok": False,
-                                "error": f"unknown tool {tool!r}"})
+                                "error": "; ".join(problems)})
                 break
             try:
                 results.append({"tool": tool, "ok": True,
@@ -235,5 +273,6 @@ class TiaService:
         return {
             "executed": len(results),
             "succeeded": sum(1 for r in results if r["ok"]),
+            "remaining": len(operations) - len(results),
             "results": results,
         }

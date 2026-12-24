@@ -48,6 +48,7 @@ class MockBackend:
         self._sim_running = False
         self._tags: dict[str, Any] = dict(DEFAULT_TAGS)
         self._scan_count = 0
+        self._run_scans = 0
         self._compiled_ok = False
 
     # -- project ---------------------------------------------------------
@@ -62,12 +63,15 @@ class MockBackend:
         }
 
     def open_project(self, path: str) -> dict:
+        if not isinstance(path, str) or not path.strip():
+            raise BackendError("Project path must be a non-empty string.")
         name = os.path.splitext(os.path.basename(path.rstrip("/\\")))[0] or "Untitled"
         self._project = {"name": name, "path": path}
         self._blocks = {}
         self._tags = dict(DEFAULT_TAGS)
         self._sim_running = False
         self._scan_count = 0
+        self._run_scans = 0
         self._compiled_ok = False
         self.create_block("Main", "OB", MAIN_OB_SOURCE)
         return {"opened": name, "path": path, "devices": self._devices()}
@@ -142,6 +146,11 @@ class MockBackend:
 
     def create_block(self, name: str, block_type: str, source: str) -> dict:
         self._require_project()
+        if (not isinstance(name, str) or not name.strip()
+                or name != name.strip() or "/" in name or "\\" in name):
+            raise BackendError(
+                f"Invalid block name {name!r}; use a non-empty name "
+                "without leading/trailing spaces or path separators.")
         block_type = block_type.upper()
         if block_type not in ("OB", "FB", "FC", "DB"):
             raise BackendError(f"Unsupported block type {block_type!r}; use OB/FB/FC/DB.")
@@ -178,7 +187,11 @@ class MockBackend:
         messages: list[dict] = []
         for block in blocks:
             messages.extend(check_scl(block["name"], block["type"], block["source"]))
-        self._compiled_ok = not any(m["severity"] == "error" for m in messages)
+        if target is None:
+            # Only a full compile proves the project is simulation-ready;
+            # compiling one clean block must not mask errors in others.
+            self._compiled_ok = not any(
+                m["severity"] == "error" for m in messages)
         return messages
 
     # -- simulation (PLCSIM-style) ---------------------------------------
@@ -220,6 +233,13 @@ class MockBackend:
                 f"Refusing to force output tag(s) {forced_outputs}; "
                 "write inputs and let the scan cycle drive outputs."
             )
+        for tag, value in values.items():
+            expected = type(DEFAULT_TAGS[tag])
+            if not isinstance(value, expected) or (
+                    expected is not bool and isinstance(value, bool)):
+                raise BackendError(
+                    f"Tag {tag!r} expects {expected.__name__}, "
+                    f"got {type(value).__name__} ({value!r}).")
         self._tags.update(values)
         return {"written": values}
 
@@ -231,7 +251,10 @@ class MockBackend:
         """
         if not self._sim_running:
             raise BackendError("Simulation is not running; call sim_start first.")
-        cycles = max(1, min(int(cycles), 10_000))
+        if isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1:
+            raise BackendError(
+                f"cycles must be a positive integer, got {cycles!r}.")
+        cycles = min(cycles, 10_000)
         for _ in range(cycles):
             self._scan_count += 1
             t = self._tags
@@ -243,8 +266,9 @@ class MockBackend:
             )
             t["RunLamp"] = t["MotorRun"]
             t["FaultLamp"] = not (t["EStopOK"] and t["OverloadOK"])
-            if t["MotorRun"] and self._scan_count % 10 == 0:
-                t["RunSeconds"] += 1
+            if t["MotorRun"]:
+                self._run_scans += 1
+                t["RunSeconds"] = self._run_scans // 10
         return {
             "scans": cycles,
             "total_scans": self._scan_count,

@@ -63,6 +63,8 @@ def summarize_messages(messages: Iterable[dict], max_items: int = 50) -> dict:
         "ok": not errors,
         "error_count": len(errors),
         "warning_count": len(warnings),
+        "info_count": sum(1 for m in messages
+                          if m.get("severity") not in ("error", "warning")),
         "errors": errors[:max_items],
         "warnings": warnings[:max_items],
         "truncated": len(errors) > max_items or len(warnings) > max_items,

@@ -1,0 +1,1 @@
+{"mcpServers":{"tia-portal":{"args":[],"command":"tia-portal-mcp","env":{"TIA_MCP_BACKEND":"auto"}},"tia-portal-mock":{"args":["--mock"],"command":"tia-portal-mcp","env":{"TIA_MCP_BACKEND":"mock"}}}}

@@ -44,8 +44,10 @@ def measure() -> list[tuple[str, int]]:
         ("sim_write_tags release", svc.sim_write_tags({"StartPB": False})),
         ("sim_scan seal-in", svc.sim_scan(10)),
     ]
-    return [(name, estimate_tokens(json.dumps(p, ensure_ascii=False)))
-            for name, p in steps]
+    # Measure the exact wire format the server sends: compact JSON text.
+    return [(name, estimate_tokens(
+        json.dumps(p, ensure_ascii=False, separators=(",", ":"))))
+        for name, p in steps]
 
 
 def main() -> None:

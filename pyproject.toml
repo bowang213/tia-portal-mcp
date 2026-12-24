@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tia-portal-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Token-efficient MCP server for Siemens TIA Portal (博途): Openness API + semantic UI Automation deltas + PLCSIM-style simulation, no screenshot Computer Use."
 readme = "README.md"
 license = { text = "MIT" }
@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "mcp>=1.0",
+    "mcp>=1.0,<3",  # 1.x FastMCP and 2.x MCPServer both supported
 ]
 
 [project.optional-dependencies]
@@ -31,6 +31,9 @@ windows = [
     "comtypes>=1.2; sys_platform == 'win32'",
 ]
 dev = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/bowang213/tia-portal-mcp"
 
 [project.scripts]
 tia-portal-mcp = "tia_portal_mcp.server:main"

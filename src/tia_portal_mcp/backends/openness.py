@@ -8,8 +8,9 @@ sources, compile through ICompilable, save — all as structured data.
 STATUS — read before relying on this:
 - Implemented: install auto-detection (V17-V20), DLL loading, attach to a
   running TIA Portal process or start one with UI, open/save/close project,
-  enumerate devices and program blocks, export a block to SCL text, import
-  an external source, compile a device via ICompilable.
+  enumerate devices and program blocks, export a block to SCL text, compile
+  a device via ICompilable. Block import is NOT implemented yet: it raises
+  a clear error instead of pretending to work.
 - Needs on-machine verification: exact Openness API shapes differ slightly
   between TIA versions; block export/import and compile message mapping
   must be verified against a real Windows + 博途 installation (the author
@@ -199,7 +200,10 @@ class OpennessBackend:
             for block in self._iter_blocks(device):
                 out.append({
                     "name": str(block.Name),
-                    "type": str(getattr(block, "ProgrammingLanguage", "")),
+                    # .NET class name (e.g. FB/FC/OB/DB subclass); the
+                    # programming language is a separate field, as in mock.
+                    "type": type(block).__name__,
+                    "language": str(getattr(block, "ProgrammingLanguage", "")),
                     "number": int(getattr(block, "Number", 0) or 0),
                 })
         return out

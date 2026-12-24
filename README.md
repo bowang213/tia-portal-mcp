@@ -9,9 +9,9 @@
 | 路线 | token 消耗 |
 |---|---|
 | 截图 Computer Use（12 步 × 约 2000/步，估算） | 约 24,000 |
-| 本项目（实测 9 次结构化调用） | **247** |
+| 本项目（实测 9 次结构化调用的响应） | **228** |
 
-约 **97 倍**差距。而且每一步都是可验证的结构化调用，不是猜像素坐标。
+约 **105 倍**差距（只计响应载荷，不含工具定义与请求）。而且每一步都是可验证的结构化调用，不是猜像素坐标。
 
 ## 为什么不用截图 Computer Use
 
@@ -41,16 +41,16 @@ flowchart LR
 ### 1 分钟跑通 mock（不需要博途，任何系统）
 
 ```bash
-git clone <this-repo> && cd tia-portal-mcp
+git clone https://github.com/bowang213/tia-portal-mcp && cd tia-portal-mcp
 python examples/demo_mock.py     # 建块→编译→仿真→自锁验证，全流程
-python -m pytest                 # 29 个测试
+pip install pytest && python -m pytest   # 56 个测试
 python scripts/benchmark_tokens.py
 ```
 
 ### 接到 MCP 客户端
 
 ```bash
-pip install .                    # 含官方 mcp SDK
+pip install .                    # 含官方 mcp SDK（1.x/2.x 均可）
 tia-portal-mcp --mock            # mock 模式
 ```
 
@@ -67,7 +67,7 @@ tia-portal-mcp --mock            # mock 模式
 5. 首次连接时博途会弹 Openness 白名单/安全确认框，在界面里点一次允许即可——
    就像真人第一次授权一样。之后它会优先**附着到你已经打开的博途**，没有才新开带界面的实例，你能全程看着它操作。
 
-## 工具一览
+## 工具一览（20 个）
 
 | 工具 | 作用 | 省 token 设计 |
 |---|---|---|
@@ -75,7 +75,7 @@ tia-portal-mcp --mock            # mock 模式
 | `tia_open_project` / `tia_close_project` / `tia_save_project` | 项目开关存 | — |
 | `tia_project_tree` | 项目树 | 深度限制 + 折叠计数 |
 | `tia_list_blocks` | 块列表 | 分页 + 内容 hash |
-| `tia_get_block` | 读块源码 | 传 `if_hash`，未变不重发源码 |
+| `tia_get_block` | 读块源码 | 传 `if_hash` 未变不重发；大块默认截断分页（`offset`/`max_chars`） |
 | `tia_create_block` / `tia_update_block` | 建/改 OB·FB·FC·DB（SCL） | 只回 hash |
 | `tia_delete_block` | 删块 | **需 `confirm=true`** |
 | `tia_compile` | 编译 | **只回 errors/warnings**，不回完整日志 |
@@ -104,12 +104,12 @@ tia-portal-mcp --mock            # mock 模式
 - **审计日志**：所有变更操作追加写入 JSONL（默认 `~/.tia-portal-mcp/audit.jsonl`，
   可用 `TIA_MCP_AUDIT_LOG` 改路径），事后可查 agent 动过什么。
 
-## 诚实状态（v0.1）
+## 诚实状态（v0.1.1）
 
 - ✅ **MockBackend 完整可用并有测试覆盖**：内存项目、SCL 结构检查编译
   （缺 `END_FUNCTION_BLOCK`、BEGIN/END 不配平、漏分号等）、PLCSIM 风格扫描周期
   （电机启停自锁）、delta 快照、紧凑响应、安全门、batch/plan、审计日志。
-  29 个测试在 Linux 上全绿，CI 覆盖 Ubuntu + Windows。
+  56 个测试在 Linux 上全绿，CI 覆盖 Ubuntu + Windows。
 - ⚠️ **OpennessBackend 是骨架，已实现**：安装探测（V17–V20）、DLL 加载、
   附着/启动博途、开/存/关项目、枚举设备与块、导出块为 SCL、`ICompilable` 编译
   及报错映射。**需要在真实 Windows + 博途机器上验证**：各版本 Openness API
@@ -144,8 +144,9 @@ operations via pythonnet on Windows), falls back to semantic UI Automation
 simulation with confirmation gates on destructive actions and a JSONL audit
 log. A fully working mock backend (in-memory project, SCL structural compile
 checks, PLCSIM-style scan cycle with motor seal-in logic) runs anywhere and
-is covered by 29 tests; the measured token cost of a representative task is
-~247 tokens vs. ~24,000 estimated for a screenshot route (~97x less). The
+is covered by 56 tests; the measured token cost of a representative task is
+~228 tokens (responses only) vs. ~24,000 estimated for a screenshot route
+(~105x less). The
 Openness backend is a skeleton that needs verification on a real Windows +
 TIA Portal machine; block import and real PLCSIM tag access are explicitly
 not yet wired up. See the Chinese section above for details.

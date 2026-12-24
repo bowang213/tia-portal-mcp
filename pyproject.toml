@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tia-portal-mcp"
+version = "0.1.0"
+description = "Token-efficient MCP server for Siemens TIA Portal (博途): Openness API + semantic UI Automation deltas + PLCSIM-style simulation, no screenshot Computer Use."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "tia-portal-mcp contributors" }]
+keywords = ["mcp", "siemens", "tia-portal", "plc", "plcsim", "openness", "automation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "mcp>=1.0",
+]
+
+[project.optional-dependencies]
+# Real TIA Portal integration (Windows only)
+windows = [
+    "pythonnet>=3.0; sys_platform == 'win32'",
+    "pywinauto>=0.6.8; sys_platform == 'win32'",
+    "comtypes>=1.2; sys_platform == 'win32'",
+]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+tia-portal-mcp = "tia_portal_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tia_portal_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.env
+*.jsonl
+audit/
+# TIA Portal project artifacts should not be committed by accident
+*.ap17
+*.ap18
+*.ap19
+*.ap20
+*.zap17
+*.zap18
+*.zap19
+*.zap20

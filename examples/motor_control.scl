@@ -1,0 +1,22 @@
+FUNCTION_BLOCK "FB_MotorControl"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      Start : Bool;        // 启动按钮（瞬时）
+      Stop : Bool;         // 停止按钮（瞬时）
+      EStopOK : Bool := TRUE;    // 急停正常
+      OverloadOK : Bool := TRUE; // 热继电器正常
+   END_VAR
+   VAR_OUTPUT
+      Run : Bool;          // 接触器输出
+      Fault : Bool;        // 故障指示
+   END_VAR
+   VAR
+      SealIn : Bool;       // 自锁记忆
+   END_VAR
+BEGIN
+    // 经典启停自锁：Run = (Start OR Run) AND NOT Stop AND 安全链正常
+    #SealIn := (#Start OR #SealIn) AND NOT #Stop AND #EStopOK AND #OverloadOK;
+    #Run := #SealIn;
+    #Fault := NOT (#EStopOK AND #OverloadOK);
+END_FUNCTION_BLOCK

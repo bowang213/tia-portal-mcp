@@ -7,134 +7,204 @@ Backend selection: TIA_MCP_BACKEND=mock|openness|auto (default auto).
 
 from __future__ import annotations
 
+import argparse
+import json
 import sys
 from typing import Any
 
+from .backends.base import BackendError
 from .service import TiaService
 
 
-def build_server(service: TiaService | None = None):
+def _compact(payload: dict) -> str:
+    """Serialize tool results as compact JSON.
+
+    Returning a dict makes the SDK pretty-print with indent=2, inflating
+    every response by roughly a quarter — the opposite of this project's
+    purpose. Clients parse the text content as JSON either way.
+    """
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def _tool_error(message: str) -> Exception:
+    """SDK ToolError: message reaches the client verbatim on 1.x and 2.x.
+
+    Plain exceptions are masked as "Error executing tool X" by SDK 2.x,
+    which would hide actionable errors (unknown block, confirm gate).
+    """
+    for module in ("mcp.server.fastmcp.exceptions",
+                   "mcp.server.mcpserver.exceptions"):
+        try:
+            import importlib
+
+            return importlib.import_module(module).ToolError(message)
+        except ImportError:
+            continue
+    return BackendError(message)
+
+
+def _server_class():
+    """FastMCP on mcp SDK 1.x, renamed MCPServer on 2.x; support both."""
     try:
         from mcp.server.fastmcp import FastMCP
+
+        return FastMCP
+    except ImportError:
+        pass
+    try:
+        from mcp.server.mcpserver import MCPServer
+
+        return MCPServer
     except ImportError as exc:
         raise SystemExit(
-            "The 'mcp' SDK is not installed. Run: pip install tia-portal-mcp"
+            "The 'mcp' SDK is not installed (or is an unsupported version). "
+            "Run: pip install tia-portal-mcp"
         ) from exc
 
+
+def build_server(service: TiaService | None = None):
     svc = service or TiaService()
-    mcp = FastMCP("tia-portal-mcp")
+    mcp = _server_class()("tia-portal-mcp")
+    # structured_output=False: tools return compact JSON text; without this
+    # the SDK also emits a structuredContent copy, doubling the payload.
+    try:
+        tool = mcp.tool(structured_output=False)
+    except TypeError:  # very old SDK without the parameter
+        tool = mcp.tool()
 
-    @mcp.tool()
-    def tia_status() -> dict:
+    def run(fn, *args):
+        try:
+            return _compact(fn(*args))
+        except BackendError as exc:
+            raise _tool_error(str(exc)) from exc
+
+    @tool
+    def tia_status() -> str:
         """Backend, TIA install, open project, simulation state."""
-        return svc.tia_status()
+        return run(svc.tia_status)
 
-    @mcp.tool()
-    def tia_open_project(path: str) -> dict:
+    @tool
+    def tia_open_project(path: str) -> str:
         """Open a TIA Portal project (.ap19/.ap20) by path."""
-        return svc.tia_open_project(path)
+        return run(svc.tia_open_project, path)
 
-    @mcp.tool()
-    def tia_project_tree(max_depth: int = 3) -> dict:
+    @tool
+    def tia_project_tree(max_depth: int = 3) -> str:
         """Compact project tree (depth-limited, collapsed counts)."""
-        return svc.tia_project_tree(max_depth)
+        return run(svc.tia_project_tree, max_depth)
 
-    @mcp.tool()
-    def tia_list_blocks(offset: int = 0, limit: int = 50) -> dict:
+    @tool
+    def tia_list_blocks(offset: int = 0, limit: int = 50) -> str:
         """List program blocks with type and content hash (paginated)."""
-        return svc.tia_list_blocks(offset, limit)
+        return run(svc.tia_list_blocks, offset, limit)
 
-    @mcp.tool()
-    def tia_get_block(name: str, if_hash: str | None = None) -> dict:
-        """Get a block's SCL source; pass if_hash to skip unchanged source."""
-        return svc.tia_get_block(name, if_hash)
+    @tool
+    def tia_get_block(name: str, if_hash: str | None = None,
+                      offset: int = 0, max_chars: int = 24000) -> str:
+        """Get a block's SCL source (paginated); if_hash skips unchanged."""
+        return run(svc.tia_get_block, name, if_hash, offset, max_chars)
 
-    @mcp.tool()
-    def tia_create_block(name: str, block_type: str, source: str) -> dict:
+    @tool
+    def tia_create_block(name: str, block_type: str, source: str) -> str:
         """Create an OB/FB/FC/DB block from SCL source."""
-        return svc.tia_create_block(name, block_type, source)
+        return run(svc.tia_create_block, name, block_type, source)
 
-    @mcp.tool()
-    def tia_update_block(name: str, source: str) -> dict:
+    @tool
+    def tia_update_block(name: str, source: str) -> str:
         """Replace a block's SCL source."""
-        return svc.tia_update_block(name, source)
+        return run(svc.tia_update_block, name, source)
 
-    @mcp.tool()
-    def tia_delete_block(name: str, confirm: bool = False) -> dict:
+    @tool
+    def tia_delete_block(name: str, confirm: bool = False) -> str:
         """Delete a block. Destructive: requires confirm=true."""
-        return svc.tia_delete_block(name, confirm)
+        return run(svc.tia_delete_block, name, confirm)
 
-    @mcp.tool()
-    def tia_compile(target: str | None = None) -> dict:
+    @tool
+    def tia_compile(target: str | None = None) -> str:
         """Compile; returns errors/warnings only, never a full log."""
-        return svc.tia_compile(target)
+        return run(svc.tia_compile, target)
 
-    @mcp.tool()
-    def tia_save_project() -> dict:
+    @tool
+    def tia_save_project() -> str:
         """Save the open project."""
-        return svc.tia_save_project()
+        return run(svc.tia_save_project)
 
-    @mcp.tool()
-    def tia_close_project() -> dict:
+    @tool
+    def tia_close_project() -> str:
         """Close the open project."""
-        return svc.tia_close_project()
+        return run(svc.tia_close_project)
 
-    @mcp.tool()
-    def sim_start() -> dict:
+    @tool
+    def sim_start() -> str:
         """Start simulation (PLCSIM). Simulation is the default target."""
-        return svc.sim_start()
+        return run(svc.sim_start)
 
-    @mcp.tool()
-    def sim_stop() -> dict:
+    @tool
+    def sim_stop() -> str:
         """Stop simulation."""
-        return svc.sim_stop()
+        return run(svc.sim_stop)
 
-    @mcp.tool()
-    def sim_read_tags(tags: list[str]) -> dict:
+    @tool
+    def sim_read_tags(tags: list[str]) -> str:
         """Read simulation tag values."""
-        return svc.sim_read_tags(tags)
+        return run(svc.sim_read_tags, tags)
 
-    @mcp.tool()
-    def sim_write_tags(values: dict[str, Any]) -> dict:
+    @tool
+    def sim_write_tags(values: dict[str, Any]) -> str:
         """Write simulation input tags (outputs are driven by the scan)."""
-        return svc.sim_write_tags(values)
+        return run(svc.sim_write_tags, values)
 
-    @mcp.tool()
-    def sim_scan(cycles: int = 1) -> dict:
+    @tool
+    def sim_scan(cycles: int = 1) -> str:
         """Run N PLC scan cycles and return resulting tag values."""
-        return svc.sim_scan(cycles)
+        return run(svc.sim_scan, cycles)
 
-    @mcp.tool()
+    @tool
     def uia_snapshot(window_title: str = "TIA Portal", max_depth: int = 6,
-                     full: bool = False) -> dict:
+                     full: bool = False) -> str:
         """Semantic UI tree; after the first call returns only the delta."""
-        return svc.uia_snapshot(window_title, max_depth, full)
+        return run(svc.uia_snapshot, window_title, max_depth, full)
 
-    @mcp.tool()
+    @tool
     def uia_act(node_id: str, action: str, value: str | None = None,
-                window_title: str = "TIA Portal") -> dict:
+                window_title: str = "TIA Portal") -> str:
         """Act on a UI control by semantic id (click/set_text/select/toggle)."""
-        return svc.uia_act(node_id, action, value, window_title)
+        return run(svc.uia_act, node_id, action, value, window_title)
 
-    @mcp.tool()
-    def tia_batch(operations: list[dict], dry_run: bool = False) -> dict:
+    @tool
+    def tia_batch(operations: list[dict], dry_run: bool = False) -> str:
         """Run several operations in one call; stops at first failure."""
-        return svc.tia_batch(operations, dry_run)
+        return run(svc.tia_batch, operations, dry_run)
 
-    @mcp.tool()
-    def tia_plan(operations: list[dict]) -> dict:
+    @tool
+    def tia_plan(operations: list[dict]) -> str:
         """Dry-run a sequence of operations without executing anything."""
-        return svc.tia_plan(operations)
+        return run(svc.tia_plan, operations)
 
     return mcp
 
 
-def main() -> None:
-    backend = None
-    if "--mock" in sys.argv:
-        from .backends import MockBackend
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog="tia-portal-mcp",
+        description="Token-efficient MCP server for Siemens TIA Portal.")
+    parser.add_argument("--mock", action="store_true",
+                        help="use the in-memory mock backend (no TIA Portal)")
+    parser.add_argument("--backend", choices=("mock", "openness", "auto"),
+                        help="backend selection (default: TIA_MCP_BACKEND or auto)")
+    parser.add_argument("--version", action="store_true",
+                        help="print version and exit")
+    args = parser.parse_args(argv)
+    if args.version:
+        from . import __version__
 
-        backend = MockBackend()
+        print(f"tia-portal-mcp {__version__}")
+        return
+    backend = None
+    if args.mock or args.backend:
+        from .backends import make_backend
+
+        backend = make_backend("mock" if args.mock else args.backend)
     build_server(TiaService(backend=backend)).run(transport="stdio")
 
 
